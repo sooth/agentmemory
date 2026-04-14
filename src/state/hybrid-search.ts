@@ -287,11 +287,16 @@ export class HybridSearch {
   ): Promise<HybridSearchResult[]> {
     const sliced = results.slice(0, limit);
     const observations = await Promise.all(
-      sliced.map((r) =>
-        this.kv
+      sliced.map((r) => {
+        if (r.sessionId === "memory") {
+          return this.kv
+            .get<CompressedObservation>(KV.memories, r.obsId)
+            .catch(() => null);
+        }
+        return this.kv
           .get<CompressedObservation>(KV.observations(r.sessionId), r.obsId)
-          .catch(() => null),
-      ),
+          .catch(() => null);
+      }),
     );
     const enriched: HybridSearchResult[] = [];
     for (let i = 0; i < sliced.length; i++) {

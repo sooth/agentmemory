@@ -49,6 +49,26 @@ export async function rebuildIndex(kv: StateKV): Promise<number> {
       }
     }
   }
+
+  const memories = await kv.list<CompressedObservation>(KV.memories)
+  for (const mem of memories) {
+    if (mem.title && mem.content) {
+      idx.add({
+        id: mem.id,
+        sessionId: 'memory',
+        title: mem.title,
+        narrative: mem.content,
+        type: mem.type || 'fact',
+        facts: [],
+        concepts: mem.concepts || [],
+        files: mem.files || [],
+        timestamp: mem.createdAt || new Date().toISOString(),
+        importance: 7,
+      } as CompressedObservation)
+      count++
+    }
+  }
+
   return count
 }
 
@@ -99,6 +119,10 @@ export function registerSearchFunction(sdk: ISdk, kv: StateKV): void {
       const candidates: typeof results = []
       for (const r of results) {
         if (candidates.length >= effectiveLimit) break
+        if (r.sessionId === 'memory') {
+          candidates.push(r)
+          continue
+        }
         if (filtering) {
           const s = await loadSession(r.sessionId)
           if (!s) continue
@@ -110,9 +134,12 @@ export function registerSearchFunction(sdk: ISdk, kv: StateKV): void {
 
       // Second pass: load observations in parallel.
       const obsResults = await Promise.all(
-        candidates.map((r) =>
-          kv.get<CompressedObservation>(KV.observations(r.sessionId), r.obsId)
-        )
+        candidates.map((r) => {
+          if (r.sessionId === 'memory') {
+            return kv.get<CompressedObservation>(KV.memories, r.obsId)
+          }
+          return kv.get<CompressedObservation>(KV.observations(r.sessionId), r.obsId)
+        })
       )
       const enriched: SearchResult[] = []
       for (let i = 0; i < candidates.length; i++) {

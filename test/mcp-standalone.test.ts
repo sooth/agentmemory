@@ -21,6 +21,14 @@ vi.mock("../src/config.js", () => ({
   getStandalonePersistPath: vi.fn(() => "/tmp/test-standalone.json"),
 }));
 
+vi.mock("../src/mcp/transport.js", () => ({
+  createStdioTransport: vi.fn(() => ({ start: vi.fn(), stop: vi.fn() })),
+}));
+
+process.env["AGENTMEMORY_REST_PROXY"] = "false";
+
+globalThis.fetch = vi.fn().mockRejectedValue(new Error("test: no REST server")) as any;
+
 import {
   getAllTools,
   CORE_TOOLS,

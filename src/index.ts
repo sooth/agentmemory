@@ -16,6 +16,8 @@ import {
   createEmbeddingProvider,
 } from "./providers/index.js";
 import { StateKV } from "./state/kv.js";
+import { KV } from "./state/schema.js";
+import type { Memory } from "./types.js";
 import { VectorIndex } from "./state/vector-index.js";
 import { HybridSearch } from "./state/hybrid-search.js";
 import { IndexPersistence } from "./state/index-persistence.js";
@@ -127,6 +129,7 @@ async function main() {
   const dedupMap = new DedupMap();
 
   const vectorIndex = embeddingProvider ? new VectorIndex() : null;
+  const bm25Index = getSearchIndex();
 
   initMetrics(
     typeof (sdk as any).getMeter === "function"
@@ -144,7 +147,7 @@ async function main() {
   registerFileIndexFunction(sdk, kv);
   registerConsolidateFunction(sdk, kv, provider);
   registerPatternsFunction(sdk, kv);
-  registerRememberFunction(sdk, kv);
+  registerRememberFunction(sdk, kv, bm25Index, vectorIndex, embeddingProvider);
   registerEvictFunction(sdk, kv);
 
   registerRelationsFunction(sdk, kv);
@@ -221,7 +224,6 @@ async function main() {
     );
   }
 
-  const bm25Index = getSearchIndex();
   const graphWeight = parseFloat(getEnvVar("AGENTMEMORY_GRAPH_WEIGHT") || "0.3");
   const hybridSearch = new HybridSearch(
     bm25Index,
@@ -271,7 +273,25 @@ async function main() {
     });
     if (indexCount > 0) {
       console.log(
-        `[agentmemory] Search index rebuilt: ${indexCount} observations`,
+        `[agentmemory] Search index rebuilt: ${indexCount} observations + memories`,
+      );
+      indexPersistence.scheduleSave();
+    }
+  }
+
+  if (vectorIndex && embeddingProvider && vectorIndex.size === 0) {
+    const memories = await kv.list<Memory>(KV.memories);
+    let vectorCount = 0;
+    for (const mem of memories) {
+      try {
+        const embedding = await embeddingProvider.embed(mem.content);
+        vectorIndex.add(mem.id, "memory", embedding);
+        vectorCount++;
+      } catch {}
+    }
+    if (vectorCount > 0) {
+      console.log(
+        `[agentmemory] Vector index rebuilt: ${vectorCount} memories`,
       );
       indexPersistence.scheduleSave();
     }

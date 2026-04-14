@@ -3,6 +3,24 @@ import { createEmbeddingProvider } from "../src/providers/embedding/index.js";
 import { GeminiEmbeddingProvider } from "../src/providers/embedding/gemini.js";
 import { OpenAIEmbeddingProvider } from "../src/providers/embedding/openai.js";
 
+vi.mock("../src/config.js", () => ({
+  getEnvVar: (key: string) => process.env[key],
+  detectEmbeddingProvider: () => {
+    if (process.env["EMBEDDING_PROVIDER"]) return process.env["EMBEDDING_PROVIDER"];
+    if (process.env["GEMINI_API_KEY"]) return "gemini";
+    if (process.env["OPENAI_API_KEY"]) return "openai";
+    if (process.env["VOYAGE_API_KEY"]) return "voyage";
+    if (process.env["COHERE_API_KEY"]) return "cohere";
+    if (process.env["OPENROUTER_API_KEY"]) return "openrouter";
+    return null;
+  },
+  loadEmbeddingConfig: () => ({
+    provider: process.env["EMBEDDING_PROVIDER"] || undefined,
+    bm25Weight: 0.4,
+    vectorWeight: 0.6,
+  }),
+}));
+
 describe("createEmbeddingProvider", () => {
   const originalEnv = { ...process.env };
 

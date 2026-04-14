@@ -21,7 +21,43 @@ const SERVER_INFO = {
   protocolVersion: "2024-11-05",
 };
 
+const REST_URL = process.env["AGENTMEMORY_URL"] || "http://localhost:3111";
+const SECRET = process.env["AGENTMEMORY_SECRET"] || "";
+const REST_PROXY_DISABLED = process.env["AGENTMEMORY_REST_PROXY"] === "false";
+
 const kv = new InMemoryKV(getStandalonePersistPath());
+
+function authHeaders(): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "application/json" };
+  if (SECRET) h["Authorization"] = `Bearer ${SECRET}`;
+  return h;
+}
+
+async function restPost(path: string, body: unknown): Promise<unknown | null> {
+  if (REST_PROXY_DISABLED) return null;
+  try {
+    const res = await fetch(`${REST_URL}${path}`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) return await res.json();
+  } catch {}
+  return null;
+}
+
+async function restGet(path: string): Promise<unknown | null> {
+  if (REST_PROXY_DISABLED) return null;
+  try {
+    const res = await fetch(`${REST_URL}${path}`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) return await res.json();
+  } catch {}
+  return null;
+}
 
 export async function handleToolCall(
   toolName: string,
@@ -32,6 +68,21 @@ export async function handleToolCall(
     case "memory_save": {
       const content = args.content as string;
       if (!content?.trim()) throw new Error("content is required");
+      const restResult = await restPost("/agentmemory/remember", {
+        content,
+        type: (args.type as string) || "fact",
+        concepts: typeof args.concepts === "string"
+          ? (args.concepts as string).split(",").map((c: string) => c.trim()).filter(Boolean)
+          : args.concepts,
+        files: typeof args.files === "string"
+          ? (args.files as string).split(",").map((f: string) => f.trim()).filter(Boolean)
+          : args.files,
+      });
+      if (restResult) {
+        return {
+          content: [{ type: "text", text: JSON.stringify(restResult, null, 2) }],
+        };
+      }
       const id = generateId("mem");
       const isoNow = new Date().toISOString();
       await kvInstance.set("mem:memories", id, {
@@ -59,13 +110,22 @@ export async function handleToolCall(
     }
 
     case "memory_recall": {
-      const query = (args.query as string)?.toLowerCase() || "";
+      const query = (args.query as string) || "";
       const limit = (args.limit as number) || 10;
+      const restResult = await restPost("/agentmemory/smart-search", {
+        query,
+        limit,
+      }) as { results?: unknown[] } | null;
+      if (restResult && restResult.results && restResult.results.length > 0) {
+        return {
+          content: [{ type: "text", text: JSON.stringify(restResult.results, null, 2) }],
+        };
+      }
       const all = await kvInstance.list<Record<string, unknown>>("mem:memories");
       const results = all
         .filter((m) => {
           const text = `${m.title} ${m.content}`.toLowerCase();
-          return text.includes(query);
+          return text.includes(query.toLowerCase());
         })
         .slice(0, limit);
       return {
@@ -74,6 +134,12 @@ export async function handleToolCall(
     }
 
     case "memory_sessions": {
+      const restResult = await restGet("/agentmemory/sessions") as { sessions?: unknown[] } | null;
+      if (restResult && restResult.sessions) {
+        return {
+          content: [{ type: "text", text: JSON.stringify(restResult, null, 2) }],
+        };
+      }
       const sessions = await kvInstance.list("mem:sessions");
       return {
         content: [
@@ -83,6 +149,12 @@ export async function handleToolCall(
     }
 
     case "memory_export": {
+      const restResult = await restGet("/agentmemory/export") as Record<string, unknown> | null;
+      if (restResult) {
+        return {
+          content: [{ type: "text", text: JSON.stringify(restResult, null, 2) }],
+        };
+      }
       const memories = await kvInstance.list("mem:memories");
       const sessions = await kvInstance.list("mem:sessions");
       return {
@@ -100,6 +172,13 @@ export async function handleToolCall(
     }
 
     case "memory_audit": {
+      const restResult = await restGet("/agentmemory/audit") as unknown[] | null;
+      if (restResult) {
+        const limit = (args.limit as number) || 50;
+        return {
+          content: [{ type: "text", text: JSON.stringify((restResult as unknown[]).slice(0, limit), null, 2) }],
+        };
+      }
       const entries = await kvInstance.list("mem:audit");
       const limit = (args.limit as number) || 50;
       return {

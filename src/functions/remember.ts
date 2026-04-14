@@ -1,12 +1,21 @@
 import type { ISdk } from "iii-sdk";
 import { getContext } from "iii-sdk";
-import type { Memory } from "../types.js";
+import type { Memory, CompressedObservation } from "../types.js";
 import { KV, generateId, jaccardSimilarity } from "../state/schema.js";
 import { StateKV } from "../state/kv.js";
 import { withKeyedLock } from "../state/keyed-mutex.js";
 import { deleteAccessLog } from "./access-tracker.js";
+import type { SearchIndex } from "../state/search-index.js";
+import type { VectorIndex } from "../state/vector-index.js";
+import type { EmbeddingProvider } from "../types.js";
 
-export function registerRememberFunction(sdk: ISdk, kv: StateKV): void {
+export function registerRememberFunction(
+  sdk: ISdk,
+  kv: StateKV,
+  bm25Index?: SearchIndex,
+  vectorIndex?: VectorIndex | null,
+  embeddingProvider?: EmbeddingProvider | null,
+): void {
   sdk.registerFunction(
     { id: "mem::remember" },
     async (data: {
@@ -97,6 +106,28 @@ export function registerRememberFunction(sdk: ISdk, kv: StateKV): void {
           await kv.set(KV.memories, supersededMemory.id, supersededMemory);
         }
         await kv.set(KV.memories, memory.id, memory);
+
+        if (bm25Index) {
+          bm25Index.add({
+            id: memory.id,
+            sessionId: "memory",
+            title: memory.title,
+            narrative: memory.content,
+            type: memory.type as any,
+            facts: [],
+            concepts: memory.concepts || [],
+            files: memory.files || [],
+            timestamp: memory.createdAt,
+            importance: 7,
+          });
+        }
+
+        if (vectorIndex && embeddingProvider) {
+          try {
+            const embedding = await embeddingProvider.embed(memory.content);
+            vectorIndex.add(memory.id, "memory", embedding);
+          } catch {}
+        }
 
         if (supersededId) {
           sdk.triggerVoid("mem::cascade-update", {
